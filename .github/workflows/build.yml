@@ -1,4 +1,4 @@
-name: Build CMD CLIENT
+name: Build CMD CLIENT POJAV
 
 on:
   workflow_dispatch:
@@ -58,40 +58,34 @@ jobs:
             gradle -p cmd-client/work/${{ matrix.mc }} build --no-daemon 2>&1 | tee cmd-client/build.log
           fi
 
-      - name: Assemble jars (full + pojav)
+      - name: Build POJAV jar (small mod set only)
         shell: bash
+        env:
+          LITE_ONLY: "1"
         run: |
           CORE=$(ls cmd-client/work/${{ matrix.mc }}/build/libs/*.jar 2>/dev/null | grep -v -- '-sources' | grep -v -- '-dev' | head -n1 || true)
-          if [ -z "$CORE" ]; then CORE=STUB; fi
-          python3 cmd-client/scripts/assemble.py ${{ matrix.mc }} "$CORE" "cmd-client/dist/CMD-CLIENT-${{ matrix.mc }}.jar"
-          if [ "$CORE" != "STUB" ]; then
-            python3 cmd-client/scripts/make_lite.py "$CORE" "cmd-client/dist/CMD-CLIENT-POJAV-${{ matrix.mc }}.jar"
-          fi
+          if [ -z "$CORE" ]; then echo "core mod did not compile - no POJAV jar for ${{ matrix.mc }}"; exit 1; fi
+          python3 cmd-client/scripts/assemble.py ${{ matrix.mc }} "$CORE" "cmd-client/dist/unused-${{ matrix.mc }}.jar"
+          python3 cmd-client/scripts/make_lite.py "$CORE" "cmd-client/dist/CMD-CLIENT-POJAV-${{ matrix.mc }}.jar"
 
       - name: Report in Summary
         if: always()
         shell: bash
         run: |
           {
-            echo "### ${{ matrix.mc }}: core compile = ${{ steps.compile.outcome }}"
+            echo "### POJAV ${{ matrix.mc }}: core compile = ${{ steps.compile.outcome }}"
+            ls -la cmd-client/dist/CMD-CLIENT-POJAV-${{ matrix.mc }}.jar 2>/dev/null || true
             if [ "${{ steps.compile.outcome }}" != "success" ]; then
               echo '```'
               grep -E -A2 "error:" cmd-client/build.log | head -40 || true
-              echo '```'
-            fi
-            if [ -f cmd-client/build-pvp.log ]; then
-              echo "PvP package failed to compile (retried without it):"
-              echo '```'
-              grep -E -A2 "error:" cmd-client/build-pvp.log | head -30 || true
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CMD-CLIENT-${{ matrix.mc }}
+          name: CMD-CLIENT-POJAV-${{ matrix.mc }}
           path: |
-            cmd-client/dist/CMD-CLIENT-${{ matrix.mc }}.jar
             cmd-client/dist/CMD-CLIENT-POJAV-${{ matrix.mc }}.jar
             cmd-client/dist/fabric-api-${{ matrix.mc }}.jar
             cmd-client/dist/missing-${{ matrix.mc }}.txt
