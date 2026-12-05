@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mc: ["1.21.1", "1.21.4", "1.21.8", "1.21.11", "26.3"]
+        mc: ["1.21.1", "1.21.4", "1.21.8", "1.21.11", "26.1", "26.2", "26.3"]
     steps:
       - uses: actions/checkout@v4
 
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: ${{ matrix.mc == '26.3' && '25' || '21' }}
+          java-version: ${{ startsWith(matrix.mc, '26.') && '25' || '21' }}
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -45,17 +45,25 @@ jobs:
         shell: bash
         run: python3 cmd-client/scripts/prepare.py ${{ matrix.mc }}
 
-      - name: Compile core mod
+      - name: Compile core mod (probe the real 26.x API names if the first try fails)
         id: compile
         continue-on-error: true
         shell: bash
         run: |
           set -o pipefail
-          if ! gradle -p cmd-client/work/${{ matrix.mc }} build --no-daemon 2>&1 | tee cmd-client/build.log; then
-            echo "=== compile failed, retrying WITHOUT the PvP package ===" | tee -a cmd-client/build.log
-            cp cmd-client/build.log cmd-client/build-pvp.log
-            python3 cmd-client/scripts/prepare.py ${{ matrix.mc }} nopvp
-            gradle -p cmd-client/work/${{ matrix.mc }} build --no-daemon 2>&1 | tee cmd-client/build.log
+          MC=${{ matrix.mc }}
+          build() { gradle -p cmd-client/work/$MC build --no-daemon 2>&1 | tee cmd-client/build.log; }
+          if ! build; then
+            cp cmd-client/build.log cmd-client/build-first.log
+            echo "=== first try failed: reading the real API names from the Minecraft / Fabric jars ==="
+            python3 cmd-client/scripts/probe.py $MC 2>&1 | tee cmd-client/probe.log || true
+            python3 cmd-client/scripts/prepare.py $MC
+            if ! build; then
+              cp cmd-client/build.log cmd-client/build-pvp.log
+              echo "=== second try failed: retrying WITHOUT the PvP package ==="
+              python3 cmd-client/scripts/prepare.py $MC nopvp
+              build
+            fi
           fi
 
       - name: Build POJAV jar (small mod set only)
@@ -75,9 +83,28 @@ jobs:
           {
             echo "### POJAV ${{ matrix.mc }}: core compile = ${{ steps.compile.outcome }}"
             ls -la cmd-client/dist/CMD-CLIENT-POJAV-${{ matrix.mc }}.jar 2>/dev/null || true
-            if [ "${{ steps.compile.outcome }}" != "success" ]; then
+            if [ -f cmd-client/build-first.log ]; then
+              echo "First try - errors:"
               echo '```'
-              grep -E -A2 "error:" cmd-client/build.log | head -40 || true
+              grep -E -A2 "error:|What went wrong" cmd-client/build-first.log | head -30 || true
+              echo '```'
+            fi
+            if [ -f cmd-client/probe.log ]; then
+              echo "Probe (real API names):"
+              echo '```'
+              head -n 70 cmd-client/probe.log
+              echo '```'
+            fi
+            if [ -f cmd-client/build-pvp.log ]; then
+              echo "Second try (with probed names) - errors:"
+              echo '```'
+              grep -E -A2 "error:|What went wrong" cmd-client/build-pvp.log | head -30 || true
+              echo '```'
+            fi
+            if [ "${{ steps.compile.outcome }}" != "success" ]; then
+              echo "Final errors:"
+              echo '```'
+              grep -E -A2 "error:|What went wrong" cmd-client/build.log | head -30 || true
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
